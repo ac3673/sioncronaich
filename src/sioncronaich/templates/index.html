@@ -33,6 +33,13 @@
     {% include "table.html" %}
   </div>
 
+  <script>
+    document.getElementById('results').addEventListener('htmx:afterSettle', function () {
+      const params = new URLSearchParams(new FormData(document.getElementById('filter-form')));
+      history.replaceState(null, '', '{{ request.url_for("dashboard") }}?' + params.toString());
+    });
+  </script>
+
 </body>
 
 </html>
