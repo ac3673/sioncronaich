@@ -10,8 +10,29 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class HostEmailSettings(BaseModel):
+    """Per-host email setting overrides loaded from the YAML config file.
+
+    Only fields that are *explicitly* set will override the global defaults;
+    omitting a field leaves the global value in place.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    alert_email: str | None = None
+    alert_cooldown_minutes: int | None = None
+    smtp_host: str | None = None
+    smtp_port: int | None = None
+    smtp_from: str | None = None
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_starttls: bool | None = None
+    smtp_ssl: bool | None = None
+    smtp_timeout: float | None = None
 
 
 def _default_domain() -> str:
@@ -43,6 +64,22 @@ class Settings(BaseSettings):
     smtp_starttls: bool = False
     smtp_ssl: bool = False
     smtp_timeout: float = 10.0
+
+    # Per-host email overrides (YAML only; keyed by hostname).
+    hosts: dict[str, HostEmailSettings] = Field(default_factory=dict)
+
+
+def settings_for_host(settings: Settings, hostname: str) -> Settings:
+    """Return a copy of *settings* with per-host email overrides applied for *hostname*.
+
+    If *hostname* is not listed in ``settings.hosts``, *settings* itself is returned
+    unchanged (no copy is made).  Only fields explicitly present in the host block
+    replace the global values; everything else is inherited as-is.
+    """
+    overrides = settings.hosts.get(hostname)
+    if overrides is None:
+        return settings
+    return settings.model_copy(update=overrides.model_dump(exclude_unset=True))
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:

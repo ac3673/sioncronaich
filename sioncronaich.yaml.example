@@ -1,0 +1,60 @@
+# sioncronaich.yaml.example
+# Copy to sioncronaich.yaml and customise.
+# Point the app at it with:  SIONCRONAICH_CONFIG_FILE=/path/to/sioncronaich.yaml
+#
+# All keys are optional — omitted keys fall back to built-in defaults or
+# SIONCRONAICH_* environment variables.
+
+# ---------------------------------------------------------------------------
+# Storage
+# ---------------------------------------------------------------------------
+db: /var/lib/sioncronaich/jobs.db
+
+# ---------------------------------------------------------------------------
+# Dashboard / server
+# ---------------------------------------------------------------------------
+failures_only: false
+root_path: /sioncronaich
+
+# ---------------------------------------------------------------------------
+# Global email alerts (applied to every host unless overridden below)
+# ---------------------------------------------------------------------------
+alert_email: ops@example.com
+alert_cooldown_minutes: 60
+
+smtp_host: mail.example.com
+smtp_port: 587
+smtp_from: sioncronaich@example.com
+smtp_username: sioncronaich
+smtp_password: secret
+smtp_starttls: true
+
+# ---------------------------------------------------------------------------
+# Per-host email overrides
+#
+# Any key listed under a hostname replaces the matching global value for jobs
+# that arrive from that host.  Omitted keys are inherited from the globals
+# above.  Supported keys mirror the global ones:
+#   alert_email, alert_cooldown_minutes,
+#   smtp_host, smtp_port, smtp_from,
+#   smtp_username, smtp_password, smtp_starttls, smtp_ssl, smtp_timeout
+# ---------------------------------------------------------------------------
+hosts:
+  # Send alerts for this host to a different address.
+  db-primary:
+    alert_email: dba@example.com
+
+  # This host uses a different SMTP relay and recipient.
+  edge-node-1:
+    alert_email: edge-ops@example.com
+    smtp_host: smtp-edge.example.com
+    smtp_port: 25
+    smtp_starttls: false
+
+  # Silence alerts entirely for this host (e.g. a noisy dev box).
+  dev-workstation:
+    alert_email: ""
+
+  # Longer cooldown for a job that is known to be flaky.
+  batch-runner:
+    alert_cooldown_minutes: 360

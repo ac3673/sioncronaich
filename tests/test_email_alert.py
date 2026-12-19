@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import sioncronaich.email_alert as email_alert_module
-from sioncronaich.config import load_settings
+from sioncronaich.config import HostEmailSettings, Settings, load_settings
 from sioncronaich.email_alert import (
     _build_message,
     _truncate,
@@ -399,3 +399,36 @@ class TestAppIntegration:
         with patch("sioncronaich.app.send_failure_alert") as mock_alert:
             client.post("/jobs", json=payload)
         mock_alert.assert_not_called()
+
+    def test_per_host_settings_passed_to_send_failure_alert(
+        self, client, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Alert is dispatched with the host-specific settings merged in."""
+        monkeypatch.setenv("SIONCRONAICH_ALERT_EMAIL", "global@example.com")
+        payload = {
+            "job_name": "broken-job",
+            "hostname": "special-host",
+            "command": "false",
+            "stdout": "",
+            "stderr": "bang\n",
+            "exit_code": 1,
+            "started_at": "2024-01-01T00:00:00+00:00",
+            "finished_at": "2024-01-01T00:00:01+00:00",
+        }
+        # Inject a per-host override directly into the app's settings
+        client.app.state.settings.hosts["special-host"] = HostEmailSettings(
+            alert_email="special@example.com"
+        )
+        try:
+            captured_settings: list[Settings] = []
+
+            def _capture(job, settings):  # noqa: ARG001
+                captured_settings.append(settings)
+
+            with patch("sioncronaich.app.send_failure_alert", side_effect=_capture):
+                client.post("/jobs", json=payload)
+
+            assert len(captured_settings) == 1
+            assert captured_settings[0].alert_email == "special@example.com"
+        finally:
+            client.app.state.settings.hosts.pop("special-host", None)

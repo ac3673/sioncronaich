@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from sioncronaich import __version__
-from sioncronaich.config import Settings, configure_logging, load_settings
+from sioncronaich.config import Settings, configure_logging, load_settings, settings_for_host
 from sioncronaich.db import (
     cleanup_old_jobs,
     get_job_by_id,
@@ -103,7 +103,7 @@ def create_app() -> FastAPI:
             return Response(status_code=204)
         result = insert_job(job, db_path=s.db)
         if result.exit_code != 0:
-            send_failure_alert(result, s)
+            send_failure_alert(result, settings_for_host(s, result.hostname))
         return JSONResponse(result.model_dump(mode="json"), status_code=201)
 
     @app.get("/jobs", response_model=list[JobResult])

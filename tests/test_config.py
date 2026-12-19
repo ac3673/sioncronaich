@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from sioncronaich.config import Settings, configure_logging, load_settings
+from sioncronaich.config import (
+    HostEmailSettings,
+    Settings,
+    configure_logging,
+    load_settings,
+    settings_for_host,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -161,6 +167,145 @@ class TestSettingsModel:
 
     def test_smtp_from_explicit_value_preserved(self) -> None:
         assert Settings(smtp_from="alerts@foo").smtp_from == "alerts@foo"
+
+
+# ---------------------------------------------------------------------------
+# Per-host email overrides
+# ---------------------------------------------------------------------------
+
+
+class TestHostEmailSettings:
+    def test_all_fields_optional(self) -> None:
+        h = HostEmailSettings()
+        assert h.alert_email is None
+        assert h.smtp_host is None
+
+    def test_explicit_field_set(self) -> None:
+        h = HostEmailSettings(alert_email="ops@host.example", smtp_port=587)
+        assert h.alert_email == "ops@host.example"
+        assert h.smtp_port == 587
+
+    def test_unknown_keys_ignored(self) -> None:
+        h = HostEmailSettings(**{"alert_email": "a@b.com", "nonexistent": "x"})
+        assert h.alert_email == "a@b.com"
+
+    def test_exclude_unset_only_returns_explicit_fields(self) -> None:
+        h = HostEmailSettings(smtp_host="mail.host.example")
+        dumped = h.model_dump(exclude_unset=True)
+        assert dumped == {"smtp_host": "mail.host.example"}
+
+
+class TestSettingsForHost:
+    def _base_settings(self, **kwargs) -> Settings:
+        return Settings(
+            alert_email="global@example.com",
+            smtp_host="global.smtp",
+            smtp_port=25,
+            **kwargs,
+        )
+
+    def test_returns_same_object_when_host_absent(self) -> None:
+        s = self._base_settings()
+        assert settings_for_host(s, "unknown-host") is s
+
+    def test_host_overrides_alert_email(self) -> None:
+        s = self._base_settings(
+            hosts={"web01": HostEmailSettings(alert_email="web01-ops@example.com")}
+        )
+        result = settings_for_host(s, "web01")
+        assert result.alert_email == "web01-ops@example.com"
+
+    def test_host_override_does_not_mutate_original(self) -> None:
+        s = self._base_settings(
+            hosts={"web01": HostEmailSettings(alert_email="web01-ops@example.com")}
+        )
+        settings_for_host(s, "web01")
+        assert s.alert_email == "global@example.com"
+
+    def test_non_overridden_fields_inherited_from_global(self) -> None:
+        s = self._base_settings(
+            hosts={"web01": HostEmailSettings(alert_email="web01-ops@example.com")}
+        )
+        result = settings_for_host(s, "web01")
+        assert result.smtp_host == "global.smtp"
+        assert result.smtp_port == 25
+
+    def test_multiple_fields_overridden(self) -> None:
+        s = self._base_settings(
+            hosts={
+                "db01": HostEmailSettings(
+                    alert_email="db-ops@example.com",
+                    smtp_host="smtp.db.example",
+                    smtp_port=587,
+                )
+            }
+        )
+        result = settings_for_host(s, "db01")
+        assert result.alert_email == "db-ops@example.com"
+        assert result.smtp_host == "smtp.db.example"
+        assert result.smtp_port == 587
+
+    def test_different_hosts_get_their_own_overrides(self) -> None:
+        s = self._base_settings(
+            hosts={
+                "host-a": HostEmailSettings(alert_email="a@example.com"),
+                "host-b": HostEmailSettings(alert_email="b@example.com"),
+            }
+        )
+        assert settings_for_host(s, "host-a").alert_email == "a@example.com"
+        assert settings_for_host(s, "host-b").alert_email == "b@example.com"
+
+
+class TestYamlHostOverrides:
+    """YAML-level integration: hosts block parsed correctly by load_settings."""
+
+    def _write(self, tmp_path, body: str):
+        p = tmp_path / "config.yaml"
+        p.write_text(body, encoding="utf-8")
+        return p
+
+    def test_loads_host_alert_email_from_yaml(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        yaml_file = self._write(
+            tmp_path,
+            "alert_email: global@example.com\nhosts:\n  web01:\n    alert_email: web01@example.com\n",
+        )
+        monkeypatch.setenv("SIONCRONAICH_CONFIG_FILE", str(yaml_file))
+        s = load_settings()
+        assert s.hosts["web01"].alert_email == "web01@example.com"
+
+    def test_host_override_resolved_via_settings_for_host(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        yaml_file = self._write(
+            tmp_path,
+            (
+                "alert_email: global@example.com\n"
+                "smtp_host: global.smtp\n"
+                "hosts:\n"
+                "  cron-host:\n"
+                "    alert_email: cron@example.com\n"
+                "    smtp_host: cron.smtp\n"
+            ),
+        )
+        monkeypatch.setenv("SIONCRONAICH_CONFIG_FILE", str(yaml_file))
+        s = load_settings()
+        result = settings_for_host(s, "cron-host")
+        assert result.alert_email == "cron@example.com"
+        assert result.smtp_host == "cron.smtp"
+
+    def test_unknown_host_falls_back_to_global(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        yaml_file = self._write(
+            tmp_path,
+            "alert_email: global@example.com\nhosts:\n  web01:\n    alert_email: web01@example.com\n",
+        )
+        monkeypatch.setenv("SIONCRONAICH_CONFIG_FILE", str(yaml_file))
+        s = load_settings()
+        result = settings_for_host(s, "other-host")
+        assert result.alert_email == "global@example.com"
 
 
 class TestConfigureLogging:
